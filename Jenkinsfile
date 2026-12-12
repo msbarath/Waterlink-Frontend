@@ -130,6 +130,58 @@ pipeline {
                 '''
             }
         }
+
+        stage('Update GitOps Repository') {
+            steps {
+                withCredentials([
+                    usernamePassword(
+                        credentialsId: 'github-gitops-creds',
+                        usernameVariable: 'GIT_USERNAME',
+                        passwordVariable: 'GIT_TOKEN'
+                    )
+                ]) {
+                    sh '''
+                        set -eu
+                        set +x
+
+                        export GIT_TERMINAL_PROMPT=0
+
+                        ASKPASS=$(mktemp)
+
+                        cat > "$ASKPASS" <<'EOF'
+#!/bin/sh
+case "$1" in
+    *Username*) printf '%s\n' "$GIT_USERNAME" ;;
+    *Password*) printf '%s\n' "$GIT_TOKEN" ;;
+esac
+EOF
+
+                        chmod 700 "$ASKPASS"
+                        export GIT_ASKPASS="$ASKPASS"
+
+                        trap 'rm -f "$ASKPASS"; rm -rf gitops-repo' EXIT
+
+                        git clone https://github.com/msbarath/waterlink-gitops.git gitops-repo
+
+                        cd gitops-repo
+
+                        sed -i -E "s#(^[[:space:]]*image:[[:space:]]*barathms007/waterlink-frontend:).*#\\1${IMAGE_TAG}#" k8s/deployment.yaml
+
+                        git config user.name "Jenkins CI"
+                        git config user.email "jenkins@users.noreply.github.com"
+
+                        git add k8s/deployment.yaml
+
+                        if git diff --cached --quiet; then
+                            echo "Image tag is already up to date"
+                        else
+                            git commit -m "Deploy WaterLink image ${IMAGE_TAG}"
+                            git push origin HEAD:main
+                        fi
+                    '''
+                }
+            }
+        }
     }
 
     post {
